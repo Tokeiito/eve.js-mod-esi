@@ -1095,15 +1095,17 @@ function buildHooks(deps) {
         );
       },
       run(exports) {
-        const { patchSlashService } = requireModModule("./lib/slashCommandPatch");
+        const { patchSlashService, redeemerForStore } = requireModModule("./lib/slashCommandPatch");
         const runtime = requireModModule("./lib/runtimeAccess");
         const { store } = getBindParts();
 
         const patched = patchSlashService(exports, {
-          // The store's `claim` is the redeemer, unadapted: the request `lib/slashCommandPatch.js`
-          // builds (`{code, characterID, accountID, role, isGM}`) is exactly `claim`'s argument, and
-          // its identity came from the live session rather than a browser.
-          redeemBindCode: (request) => store.claim(request),
+          // The request `lib/slashCommandPatch.js` builds (`{code, characterID, accountID, role,
+          // isGM}`) is exactly `claim`'s argument, and its identity came from the live session
+          // rather than a browser. The result is not: `claim` answers `{ outcome }` and the patch
+          // reads `{ status }`, so `redeemerForStore` translates. Wiring `store.claim` in directly
+          // refuses every code, a valid one included.
+          redeemBindCode: redeemerForStore(store),
           // Lazy, because `chatHub` is game code and this hook runs inside `Module._load`: requiring
           // it at patch time would pull a game module in ahead of the server's own load order.
           sendSystemMessage: (session, message) =>
