@@ -605,7 +605,15 @@ test("the loader wires /esi to the bind store in the vocabulary the slash patch 
 
   // `undefined` removes the blank issuer runLoader supplies, which arms SSO and so the bind
   // hooks. No readiness module is required, so nothing binds.
-  const run = runLoader([goodCopy()], { env: { ESI_MOD_SSO_ISSUER: undefined }, script: main });
+  //
+  // `EVEJS_REPO_ROOT` is removed too, unlike the other children: the patch delivers its reply
+  // through the game's `chatHub`, and with a vendor tree reachable the child would require
+  // and run real game code to do it. Without one, delivery fails and is logged, and the reply
+  // is still the handler's return value, which is what this reads.
+  const run = runLoader([goodCopy()], {
+    env: { ESI_MOD_SSO_ISSUER: undefined, EVEJS_REPO_ROOT: undefined },
+    script: main,
+  });
 
   assert.equal(run.status, 0, run.output);
   assert.match(run.stdout, /in-game bind command armed/);
