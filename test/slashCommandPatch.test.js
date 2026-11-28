@@ -28,6 +28,7 @@ const {
   BIND_HELP_LINE,
   PATCH_FLAG,
   REDEMPTION_STATUS,
+  STATUS_FOR_CLAIM_OUTCOME,
   STATUS_MESSAGES,
   extractCommandText,
   firstToken,
@@ -36,10 +37,16 @@ const {
   normalizeRedemptionResult,
   parseSlashCommand,
   patchSlashService,
+  redeemerForStore,
+  redemptionFromClaim,
   registerBindCommands,
   scrubCode,
   scrubErrorForLog,
 } = require(path.join(__dirname, "..", "lib", "slashCommandPatch"));
+const { CLAIM_OUTCOME, createPendingBindStore } = require(path.join(__dirname, "..", "lib", "pendingBinds"));
+const { BIND_CODE_ALPHABET, isBindCodeShape } = require(path.join(__dirname, "..", "lib", "bindCodes"));
+const { createBindRateLimiter } = require(path.join(__dirname, "..", "lib", "bindRateLimiter"));
+const { BIND_STATE, createBindFlow } = require(path.join(__dirname, "..", "lib", "bindFlow"));
 
 const CODE = "AbCd1234xyz";
 const SESSION = Object.freeze({ characterID: 90000001, userid: 12345, role: "0" });
@@ -391,6 +398,10 @@ test("a store returning junk becomes an error, not a raw enum in chat", () => {
       STATUS_MESSAGES[REDEMPTION_STATUS.ERROR],
       `${JSON.stringify(value)} should degrade to the error sentence`,
     );
+    // And it is logged: a redeemer speaking the wrong vocabulary is a wiring fault, and the
+    // one that shipped in 1.0.0 was invisible because nothing said so.
+    assert.equal(harness.errors.length, 1, `${JSON.stringify(value)} should be logged`);
+    assert.match(harness.errors[0].stack, /unrecognised result/);
   }
 });
 
@@ -634,4 +645,124 @@ test("the syntax gate is permissive but not a wildcard", () => {
   assert.doesNotMatch("-abcd", BIND_CODE_PATTERN);    // leading separator
   assert.doesNotMatch("ab cd", BIND_CODE_PATTERN);    // a space
   assert.doesNotMatch("a".repeat(65), BIND_CODE_PATTERN);
+});
+
+// The real store behind the real patch
+// Every test above injects a redeemer that already speaks `{ status }`. The store does not: it
+// answers `{ outcome }`. 1.0.0 wired the two together unadapted and refused every code, a valid
+// one included, while both halves passed their own suites. These run the real store, the real
+// limiter and the real flow through the patched handler, so that seam is under test.
+
+test("every claim outcome the store can return has a status, and every status a sentence", () => {
+  for (const outcome of Object.values(CLAIM_OUTCOME)) {
+    const status = STATUS_FOR_CLAIM_OUTCOME[outcome];
+    assert.ok(status, `claim outcome "${outcome}" has no redemption status`);
+    assert.equal(typeof STATUS_MESSAGES[status], "string", `status "${status}" has no sentence`);
+  }
+  for (const status of Object.values(REDEMPTION_STATUS)) {
+    assert.equal(typeof STATUS_MESSAGES[status], "string", `status "${status}" has no sentence`);
+  }
+  // An outcome the table does not know is an error, never a guess.
+  assert.deepEqual(redemptionFromClaim({ outcome: "banana" }), {});
+  assert.deepEqual(redemptionFromClaim(undefined), {});
+  // Nothing but the status crosses: the claim record stays with the store.
+  assert.deepEqual(
+    redemptionFromClaim({ outcome: CLAIM_OUTCOME.CLAIMED, claim: { sessionId: "x" } }),
+    { status: REDEMPTION_STATUS.OK },
+  );
+});
+
+/** The real store, limiter and flow, a deterministic generator, and the patch over all of it. */
+function realBindSetup() {
+  let sequence = 0;
+  function generateCode() {
+    sequence += 1;
+    let remaining = sequence;
+    let code = "";
+    for (let index = 0; index < 8; index += 1) {
+      code = BIND_CODE_ALPHABET[remaining % BIND_CODE_ALPHABET.length] + code;
+      remaining = Math.floor(remaining / BIND_CODE_ALPHABET.length);
+    }
+    return code;
+  }
+
+  const clock = { now: 1_700_000_000_000 };
+  const now = () => clock.now;
+  // Built as `loader.js` `getBindParts()` builds it, limits included.
+  const store = createPendingBindStore({
+    now,
+    generateCode,
+    mintLimiter: createBindRateLimiter({ limit: 10 }),
+    redeemLimiter: createBindRateLimiter({ limit: 5 }),
+  });
+  const flow = createBindFlow({ store, now });
+  const harness = setup({ redeemBindCode: redeemerForStore(store) });
+  return { clock, store, flow, harness };
+}
+
+test("a code minted by the real store is redeemed through the patched /esi command", () => {
+  const { flow, harness } = realBindSetup();
+
+  const minted = flow.mint({ requestId: "request-id-alpha" });
+  assert.ok(isBindCodeShape(minted.code));
+  assert.deepEqual(flow.peek("request-id-alpha"), { state: BIND_STATE.PENDING });
+
+  const returned = harness.service.Handle_SlashCmd([`/esi ${minted.code}`], SESSION, null);
+
+  assert.equal(returned, STATUS_MESSAGES[REDEMPTION_STATUS.OK]);
+  assert.equal(harness.sent.length, 1);
+  assert.equal(harness.sent[0].message, STATUS_MESSAGES[REDEMPTION_STATUS.OK]);
+  assert.deepEqual(harness.errors, []);
+  assert.equal(harness.original.length, 0);
+
+  // The browser side sees the character from the game session, not from anything typed.
+  assert.deepEqual(flow.peek("request-id-alpha"), {
+    state: BIND_STATE.APPROVED,
+    characterId: SESSION.characterID,
+  });
+
+  // The same code a second time is spent.
+  harness.service.Handle_SlashCmd([`/esi ${minted.code}`], SESSION, null);
+  assert.equal(harness.sent[1].message, STATUS_MESSAGES[REDEMPTION_STATUS.USED]);
+  assert.deepEqual(harness.errors, []);
+});
+
+test("the real store's refusals reach the player as their own sentences, never the generic one", () => {
+  const { clock, flow, store, harness } = realBindSetup();
+  const send = (code, session = SESSION) => {
+    harness.service.Handle_SlashCmd([`/esi ${code}`], session, null);
+    return harness.sent[harness.sent.length - 1].message;
+  };
+
+  // Well formed, never minted.
+  assert.equal(send("ZZZZZZZZ"), STATUS_MESSAGES[REDEMPTION_STATUS.UNKNOWN]);
+
+  // Passes this file's permissive gate, fails the store's exact shape test.
+  assert.equal(send("ABCD"), STATUS_MESSAGES[REDEMPTION_STATUS.MALFORMED]);
+
+  // Five attempts a minute per character: that was two, so three more pass and the sixth is
+  // refused, without the store looking at the code. A valid code is refused too, and stays
+  // pending.
+  send("ZZZZZZZZ");
+  send("ZZZZZZZZ");
+  send("ZZZZZZZZ");
+  const fresh = flow.mint({ requestId: "request-id-fresh" });
+  assert.equal(send(fresh.code), STATUS_MESSAGES[REDEMPTION_STATUS.RATE_LIMITED]);
+  assert.deepEqual(flow.peek("request-id-fresh"), { state: BIND_STATE.PENDING });
+
+  // Another character is not throttled by the first one's typos, and can redeem it.
+  const other = { ...SESSION, characterID: SESSION.characterID + 1 };
+  assert.equal(send(fresh.code, other), STATUS_MESSAGES[REDEMPTION_STATUS.OK]);
+
+  // Minted, then left past its lifetime (long enough that the first character's bucket has
+  // refilled, so this is the expiry speaking and not the limiter).
+  const stale = flow.mint({ requestId: "request-id-stale" });
+  clock.now += store.ttlMs + 1;
+  assert.equal(send(stale.code), STATUS_MESSAGES[REDEMPTION_STATUS.EXPIRED]);
+
+  const generic = STATUS_MESSAGES[REDEMPTION_STATUS.ERROR];
+  assert.equal(harness.sent.some(({ message }) => message === generic), false);
+  assert.deepEqual(harness.errors, []);
+  assert.equal(harness.allText().includes(stale.code), false);
+  assert.equal(harness.allText().includes(fresh.code), false);
 });

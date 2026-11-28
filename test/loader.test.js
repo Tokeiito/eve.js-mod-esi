@@ -569,6 +569,56 @@ test("a second copy reached by a different path installs nothing and says so", a
   );
 });
 
+test("the loader wires /esi to the bind store in the vocabulary the slash patch reads", () => {
+  // The two halves of the in-game sign-in each pass their own suite, and 1.0.0 still refused
+  // every code: `loader.js` handed the patch `store.claim`, which answers `{ outcome }`, where
+  // the patch reads `{ status }`. Only the loader's own wiring joins them, so this drives it.
+  //
+  // A well-formed code that was never minted is enough to tell the two apart. Wired correctly
+  // the player hears "not recognised"; wired as 1.0.0 was, the generic failure. Minting needs
+  // the SSO listener, which this child never starts.
+  const dir = tempDir("slash");
+  fs.writeFileSync(
+    path.join(dir, "slashService.js"),
+    [
+      '"use strict";',
+      "// The shape the loader's hook probes for: a class with `Handle_SlashCmd` on its prototype.",
+      "class SlashService {",
+      "  Handle_SlashCmd() { return \"FELL-THROUGH\"; }",
+      "}",
+      "module.exports = SlashService;",
+      "",
+    ].join("\n"),
+  );
+  const main = path.join(dir, "main.js");
+  fs.writeFileSync(
+    main,
+    [
+      '"use strict";',
+      'const SlashService = require("./slashService");',
+      "const session = { characterID: 90000001, userid: 12345, role: \"0\" };",
+      'const reply = new SlashService().Handle_SlashCmd(["/esi ZZZZZZZZ"], session, null);',
+      "console.log(`REPLY ${JSON.stringify(reply)}`);",
+      "",
+    ].join("\n"),
+  );
+
+  // `undefined` removes the blank issuer runLoader supplies, which arms SSO and so the bind
+  // hooks. No readiness module is required, so nothing binds.
+  const run = runLoader([goodCopy()], { env: { ESI_MOD_SSO_ISSUER: undefined }, script: main });
+
+  assert.equal(run.status, 0, run.output);
+  assert.match(run.stdout, /in-game bind command armed/);
+  const reply = run.stdout.match(/^REPLY (.*)$/m);
+  assert.ok(reply, `expected a reply, got:\n${run.output}`);
+  assert.equal(
+    JSON.parse(reply[1]),
+    "ESI SSO: that code was not recognised. Check it for typos, or start the sign-in again.",
+  );
+  assert.doesNotMatch(run.output, /unrecognised result/);
+  assert.doesNotMatch(run.output, /ZZZZZZZZ/);
+});
+
 test("a hook whose run throws is logged, and the require that triggered it still returns", async () => {
   // Break a module the readiness hook reaches for lazily, which is why those
   // requires are inside the handler: a module that cannot load must cost the mod

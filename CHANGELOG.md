@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Fix: `/esi <code>` refused every code.** The loader handed the slash command the bind store's `claim` directly, which answers `{ outcome }` where the command reads `{ status }`, so a valid code got "sign-in failed. The server could not complete the request" and nothing was logged. `redeemerForStore` in `lib/slashCommandPatch.js` now translates between the two, and the player gets the right sentence for an unknown, malformed, expired, used or rate-limited code. A redeemer result the command does not recognise is now logged as an error. Affects every build since the sign-in was wired, including 1.0.0.
+
 ## 1.0.0
 
 First public release.
