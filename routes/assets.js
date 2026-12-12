@@ -45,11 +45,22 @@
  * a logged `500` naming the flag rather than dropping the row, as
  * `routes/skills.js` does for a skill: a quietly short asset list is one an
  * industry tool reconciles against a build plan, blaming its own arithmetic.
+ *
+ * One exception, D49: a pilot's item in a corporation hangar division
+ * (`CorpSAG1` to `CorpSAG7`) is left out of the pilot's list and logged. EVE
+ * never lets a pilot own such an item, so the character enums have no value
+ * for it and real ESI never lists one, while eve.js can write it. Refusing
+ * would shut the pilot's whole list over one row that ESI could not show either.
  */
 
 "use strict";
 
-const { locationFlagFor, CHARACTER, CORPORATION } = require("../lib/locationFlags");
+const {
+  locationFlagFor,
+  corporationHangarDivision,
+  CHARACTER,
+  CORPORATION,
+} = require("../lib/locationFlags");
 const { optional, projection } = require("../lib/serialize");
 const { CHARACTER_ID_PARAM } = require("./characters");
 const { canonicalId, corporationRoleSubject } = require("./roles");
@@ -121,6 +132,31 @@ function unreadable(operationId, ownerId, detail) {
     `ESI mod: ${operationId} cannot answer for owner ${ownerId}: ${detail}. `
       + "This is a server-side inconsistency, not a client error.",
   );
+}
+
+/** `deps.log`, the loader's logger, or a no-op where a test hands none. */
+function loggerOf(deps) {
+  return deps && typeof deps.log === "function" ? deps.log : () => {};
+}
+
+/**
+ * Whether a row stays out of a character body because it sits in a corporation
+ * hangar division (D49), logging the row when it does.
+ *
+ * Only on a character surface: on the corporation one the division is a value
+ * the enum publishes. `noun` is "item" or "blueprint", as the refusals say it.
+ */
+function leftOutOfCharacterBody({ row, surface, ownerId, operationId, noun, log }) {
+  if (surface === CORPORATION) return false;
+  const division = corporationHangarDivision(row.flagID);
+  if (division === null) return false;
+  log(
+    `${operationId}: left out ${noun} ${row.itemID} of owner ${ownerId}, which sits in `
+      + `${division}, a corporation hangar division. EVE never lets a pilot own an item there, so `
+      + "the character enum has no value for it (D49). Give the item to the corporation to list it "
+      + "on the corporation's body.",
+  );
+  return true;
 }
 
 /** `deps.assets`, the store, or a throw naming what is missing. */
@@ -223,11 +259,13 @@ const projectAsset = projection(CHARACTER_ASSETS_OPERATION_ID, {
  * the `item` branch of `location_type` is a membership test against the whole
  * inventory, and doing it per row would read the table once per asset.
  */
-function buildAssets({ store, ownerId, surface, operationId }) {
+function buildAssets({ store, ownerId, surface, operationId, log = () => {} }) {
   const rows = store.ownedItems(ownerId);
   const itemIds = store.itemIds();
 
-  return rows.map((row) => {
+  return rows.filter((row) =>
+    !leftOutOfCharacterBody({ row, surface, ownerId, operationId, noun: "item", log }),
+  ).map((row) => {
     let locationFlag;
     try {
       locationFlag = locationFlagFor(row.flagID, surface);
@@ -260,6 +298,7 @@ function buildCharacterAssets(params, deps) {
     ownerId: callerCharacterId(params),
     surface: CHARACTER,
     operationId,
+    log: loggerOf(deps),
   });
 }
 
@@ -381,6 +420,8 @@ module.exports = Object.freeze({
   buildCharacterAssets,
   callerCharacterId,
   createCharacterAssetsRoute,
+  leftOutOfCharacterBody,
+  loggerOf,
   projectAsset,
   readStore,
   unreadable,

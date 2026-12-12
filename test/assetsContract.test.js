@@ -314,19 +314,90 @@ test("a flag this replica cannot name is a refusal naming the flag", () => {
 });
 
 test("a corporation-only flag on a character's item is refused too", () => {
-  // `CorpSAG1` is not in the character enum, so sending it would be a body a
-  // strict client rejects as hard as a missing field.
+  // `CorpDeliveries` is not in the character enum, so sending it would be a
+  // body a strict client rejects as hard as a missing field. The corporation
+  // hangar divisions are the one corporation-only family treated otherwise
+  // (D49, below).
   assert.throws(
     () => assets({
       "items./": {
         1990000010: {
           itemID: 1990000010, typeID: 34, ownerID: OWNER, locationID: STATION,
-          flagID: 115, quantity: 1, stacksize: 1, singleton: 0, categoryID: 4,
+          flagID: 62, quantity: 1, stacksize: 1, singleton: 0, categoryID: 4,
         },
       },
     }),
-    /flagID 115/,
+    /flagID 62/,
   );
+});
+
+// D49: a pilot's item sitting in a corporation hangar division
+
+/** A corporation office, the `locationID` eve.js gives a division's contents. */
+const OFFICE = 1990000040;
+
+/** One of `OWNER`'s items in division `n` of a corporation office. */
+const inDivision = (itemID, division) => ({
+  itemID, typeID: 29001, ownerID: OWNER, locationID: OFFICE,
+  flagID: 114 + division, quantity: 1, stacksize: 1, singleton: 0, categoryID: 8,
+});
+
+test("a character's item in any corporation hangar division is left out of their list (D49)", () => {
+  // EVE never lets a pilot own an item inside a corporation hangar, so the
+  // character enum has no CorpSAG value and real ESI never lists one. eve.js
+  // can still write such a row; it costs the pilot that one row, not the list.
+  for (let division = 1; division <= 7; division += 1) {
+    const body = assets({ "items./": { ...ITEMS, 1990000041: inDivision(1990000041, division) } });
+    const ids = body.map((row) => row.item_id);
+    assert.ok(!ids.includes(1990000041), `CorpSAG${division} reached a character's assets`);
+    assert.equal(ids.length, 6, `the rest of the list must survive CorpSAG${division}`);
+    assertBody(body, describeOperation("get", CHARACTER_ASSETS_PATH));
+  }
+});
+
+test("each row left out is logged with the item, its owner and the division (D49)", () => {
+  const lines = [];
+  buildCharacterAssets(
+    { credential: { characterId: OWNER } },
+    {
+      ...deps({ "items./": { ...ITEMS, 1990000041: inDivision(1990000041, 3), 1990000042: inDivision(1990000042, 1) } }),
+      log: (line) => lines.push(line),
+    },
+  );
+  assert.equal(lines.length, 2);
+  assert.match(lines[0], /GetCharactersCharacterIdAssets/);
+  assert.match(lines[0], /item 1990000041/);
+  assert.match(lines[0], new RegExp(`owner ${OWNER}`));
+  assert.match(lines[0], /CorpSAG3/);
+  assert.match(lines[0], /D49/);
+  assert.match(lines[1], /item 1990000042.*CorpSAG1/);
+});
+
+test("with no logger the row is still left out rather than failing the list", () => {
+  const body = assets({ "items./": { ...ITEMS, 1990000041: inDivision(1990000041, 3) } });
+  assert.equal(body.length, 6);
+});
+
+test("through the router a stray division row still answers 200 with the rest (D49)", async () => {
+  const router = createRouter([
+    createCharacterAssetsRoute({
+      ...deps({ "items./": { ...ITEMS, 1990000041: inDivision(1990000041, 3) } }),
+      log: () => {},
+    }),
+  ]);
+  const result = await dispatchRequest(
+    router,
+    {
+      method: "GET",
+      pathname: `/latest${CHARACTER_ASSETS_PATH.replace(":character_id", String(OWNER))}`,
+      query: {},
+      headers: {},
+      credential: verified(),
+    },
+    { logError: () => {} },
+  );
+  assert.equal(result.status, 200);
+  assert.equal(result.body.length, 6);
 });
 
 // The gate, and what the handler refuses to run without

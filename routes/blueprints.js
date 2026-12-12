@@ -55,6 +55,8 @@ const { corporationRoleSubject } = require("./roles");
 const {
   CORPORATION_ID_PARAM,
   callerCharacterId,
+  leftOutOfCharacterBody,
+  loggerOf,
   readStore,
   subjectCorporationId,
   unreadable,
@@ -122,8 +124,13 @@ const projectBlueprint = projection(CHARACTER_BLUEPRINTS_OPERATION_ID, {
  * `quantity` is passed through from the row. It is already CCP's `-1` / `-2` /
  * positive convention, and coercing it would be the bug.
  */
-function buildBlueprints({ store, ownerId, surface, operationId }) {
-  return store.ownedBlueprints(ownerId).map((row) => {
+function buildBlueprints({ store, ownerId, surface, operationId, log = () => {} }) {
+  // A pilot's blueprint in a corporation hangar division is left out and logged,
+  // as on the assets route (D49). `CORPORATION_BLUEPRINT` is `CORPORATION`, so
+  // the corporation twin never skips.
+  return store.ownedBlueprints(ownerId).filter((row) =>
+    !leftOutOfCharacterBody({ row, surface, ownerId, operationId, noun: "blueprint", log }),
+  ).map((row) => {
     let locationFlag;
     try {
       locationFlag = locationFlagFor(row.flagID, surface);
@@ -181,6 +188,7 @@ function buildCharacterBlueprints(params, deps) {
     ownerId: callerCharacterId(params),
     surface: CHARACTER_BLUEPRINT,
     operationId,
+    log: loggerOf(deps),
   });
 }
 

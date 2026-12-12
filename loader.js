@@ -246,6 +246,8 @@ function startHttpListener(context) {
   const assetDeps = {
     assets: requireModModule("./lib/assetStore").createAssetStore(),
     industry: requireModModule("./lib/industryStore").createIndustryStore(),
+    // For the one row a character body leaves out rather than refuses (D49).
+    log,
   };
 
   // Saved fittings, read through the read-only handle for the same reason: every reader in
@@ -450,7 +452,8 @@ function startHttpListener(context) {
     // that eve.js stores as a bare integer with no join table anywhere in the tree.
     // `lib/locationFlags.js` is that join, and a flag it cannot name is a logged 500 rather
     // than a dropped row: an industry tool would reconcile a quietly short asset list against a
-    // build plan and report the wrong cause.
+    // build plan and report the wrong cause. The one exception is a pilot's row in a corporation
+    // hangar division, which a character body leaves out and logs (D49).
     //
     // Two of the three paginate because the document says so, not because of size:
     // `/industry/jobs/` declares no `page` parameter and carries the shortest TTL on the

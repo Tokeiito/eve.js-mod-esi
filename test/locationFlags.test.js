@@ -42,6 +42,7 @@ const {
   SINGULAR_FLAGS,
   SLOT_FAMILIES,
   UnknownLocationFlagError,
+  corporationHangarDivision,
   locationFlagFor,
 } = require(path.join(__dirname, "../lib/locationFlags"));
 const { CLIENT_CONST, clientOnly, parseClientFlags } = require(path.join(__dirname, "clientConstants"));
@@ -531,4 +532,31 @@ test("134's derivation still empties both sets against CCP's own id list", clien
     "the document no longer publishes a Specialized* value the client does not name, so the "
       + "derivation for 134 needs rereading",
   );
+});
+
+// D49: the corporation hangar divisions, which a character surface skips
+
+test("corporationHangarDivision names exactly the seven CorpSAG ids, and nothing else", () => {
+  const found = [];
+  for (const [id] of FLAGS) {
+    const name = corporationHangarDivision(id);
+    if (name !== null) found.push([id, name]);
+  }
+  assert.deepEqual(found.sort((a, b) => a[0] - b[0]), [
+    [115, "CorpSAG1"], [116, "CorpSAG2"], [117, "CorpSAG3"], [118, "CorpSAG4"],
+    [119, "CorpSAG5"], [120, "CorpSAG6"], [121, "CorpSAG7"],
+  ]);
+  // Every one of them is corporation-only, which is why a character surface
+  // cannot name it and has to decide what to do with the row instead.
+  for (const [id, name] of found) {
+    assert.ok(!CHARACTER_ENUM.includes(name), `${name} is in the character enum after all`);
+    assert.throws(() => locationFlagFor(id, CHARACTER), UnknownLocationFlagError);
+  }
+});
+
+test("corporationHangarDivision reads a flag the way locationFlagFor does", () => {
+  assert.equal(corporationHangarDivision("117"), "CorpSAG3");
+  for (const notAFlag of [null, undefined, "", false, [], 4, 62, 4242, 1.5]) {
+    assert.equal(corporationHangarDivision(notAFlag), null, `${JSON.stringify(notAFlag)} read as a division`);
+  }
 });

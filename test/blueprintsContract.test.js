@@ -271,6 +271,34 @@ test("a flag the blueprints enum does not publish is refused", () => {
   );
 });
 
+test("a pilot's blueprint in a corporation hangar division is left out and logged (D49)", () => {
+  // The same rule as the assets route: the character enum has no CorpSAG value
+  // because EVE never lets a pilot own an item in a corporation hangar, so one
+  // stray row costs that row, not the pilot's whole blueprint list.
+  const lines = [];
+  const body = buildCharacterBlueprints(
+    { credential: { characterId: OWNER } },
+    {
+      ...deps({
+        "items./": {
+          ...ITEMS,
+          1990000035: {
+            itemID: 1990000035, typeID: 691, ownerID: OWNER, locationID: 1990000040,
+            flagID: 117, quantity: -1, stacksize: 1, singleton: 1, categoryID: 9,
+          },
+        },
+      }),
+      log: (line) => lines.push(line),
+    },
+  );
+  const ids = body.map((row) => row.item_id);
+  assert.ok(!ids.includes(1990000035));
+  assert.equal(ids.length, 4, "the other four blueprints must survive");
+  assertBody(body, describeOperation("get", CHARACTER_BLUEPRINTS_PATH));
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /GetCharactersCharacterIdBlueprints.*blueprint 1990000035.*CorpSAG3.*D49/);
+});
+
 test("an owner with no blueprints gets an empty list", () => {
   const body = buildCharacterBlueprints({ credential: { characterId: 140000009 } }, deps());
   assert.deepEqual(body, []);

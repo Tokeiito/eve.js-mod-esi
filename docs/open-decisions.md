@@ -831,6 +831,26 @@ compares a body against the fits the pilot sees in game, so dropping exactly wha
 still held only in a character record's legacy `savedFittings` map is invisible until the game first touches its fitting store and migrates it, because reading the legacy map would mean guessing which
 ids the migration assigns.
 
+### D49: What a character's asset or blueprint list does with a row in a corporation hangar division
+
+**Choice.** On `GET /characters/{character_id}/assets/` and `/blueprints/`, a row the pilot owns whose `flagID` is a corporation hangar division (115 to 121, `CorpSAG1` to `CorpSAG7`) is left out of
+the body and logged, naming the item, the owner and the division. Every other flag the character enums do not publish is still a logged `500`, as before. The corporation twins are unchanged: there the
+divisions are values the enum publishes.
+
+- **Only the divisions.** `lib/locationFlags.js` `corporationHangarDivision` names the seven ids and nothing else. `CorpDeliveries`, `ServiceSlot0` to `7`, `StructureFuel` and the rest of the
+  corporation-only values keep refusing, because nothing has shown eve.js writing them under a pilot.
+- **Only the row.** Anything inside a skipped item is still listed, with a `location_id` naming an item the body does not contain. It is the pilot's, and hiding it too would be the quietly short list
+  the refusal rule exists to prevent.
+- **Not moved to the corporation's body.** The corporation does not own the row in the table, and listing it there would be this replica deciding ownership the game has not.
+
+**Rationale.** The character enums have no `CorpSAG` value because EVE never lets a pilot own an item inside a corporation hangar, so real ESI cannot list such a row. eve.js can write one: on the
+install that raised this, four pilots each owned a single stack in one corporation office's third division, beside 476 corporation-owned items in it, most likely left by a move that kept the mover
+as owner. Each of those pilots got a `500` for their whole asset list, and an industry tool reading it planned as if they owned nothing. The refusal rule (`routes/assets.js`) exists because a quietly short
+list misleads; here the refusal misleads more, over a row ESI could never show. The log line is what stops the omission being quiet, and it says how to repair the data: give the item to the corporation.
+
+D46's reasoning was the same in reverse. There a refusal shut four endpoints over a name CCP had written down, so the row was named. Here there is no name to write, because CCP's model has no such
+row, so the row is left out.
+
 ## Open
 
 ### D10: Do we serve `images.evetech.net` equivalents?

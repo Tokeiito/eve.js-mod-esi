@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Fix: one stray item emptied a pilot's whole asset list.** eve.js can leave a pilot owning an item inside a corporation hangar division, which EVE never allows and the character enums cannot name, so `/characters/{character_id}/assets/` and `/blueprints/` answered `500` for that pilot. Such a row is now left out of the pilot's list and logged with the item, owner and division. Every other unnameable flag is still a `500` (D49).
 - **New: `GET /characters/{character_id}/fittings`,** scope `esi-fittings.read_fittings.v1`. A pilot's saved fits, read through the read-only table handle, with each item's `flag` mapped to the fitting enum's name. Read-only and character-only: CCP's `2020-01-01` document publishes no corporation fittings operation (D48).
 - **Fix: `/esi <code>` refused every code.** The loader handed the slash command the bind store's `claim` directly, which answers `{ outcome }` where the command reads `{ status }`, so a valid code got "sign-in failed. The server could not complete the request" and nothing was logged. `redeemerForStore` in `lib/slashCommandPatch.js` now translates between the two, and the player gets the right sentence for an unknown, malformed, expired, used or rate-limited code. A redeemer result the command does not recognise is now logged as an error. Affects every build since the sign-in was wired, including 1.0.0.
 
