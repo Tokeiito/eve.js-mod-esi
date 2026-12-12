@@ -178,6 +178,7 @@ function startHttpListener(context) {
     createCorporationIndustryJobsRoute,
     createIndustrySystemsRoute,
   } = requireModModule("./routes/industry");
+  const { createCharacterFittingsRoute } = requireModModule("./routes/fittings");
   const {
     createCharacterOrdersRoute,
     createStructureOrdersRoute,
@@ -245,6 +246,14 @@ function startHttpListener(context) {
   const assetDeps = {
     assets: requireModModule("./lib/assetStore").createAssetStore(),
     industry: requireModModule("./lib/industryStore").createIndustryStore(),
+  };
+
+  // Saved fittings, read through the read-only handle for the same reason: every reader in
+  // upstream's `_secondary/fitting/fittingStore.js` writes the whole table on its first call
+  // in a process and migrates legacy fittings out of the character records. See
+  // `lib/fittingStore.js`.
+  const fittingDeps = {
+    fittings: requireModModule("./lib/fittingStore").createFittingStore(),
   };
 
   // The market daemon's order book, for the two routes that read an owner's own orders rather
@@ -449,6 +458,11 @@ function startHttpListener(context) {
     createCharacterAssetsRoute(assetDeps),
     createCharacterBlueprintsRoute(assetDeps),
     createCharacterIndustryJobsRoute(assetDeps),
+
+    // A pilot's saved fits, which a planning tool turns into a shopping list. Read-only, and
+    // character-only: the pinned document publishes no corporation fittings operation (D48).
+    // `flag` is a fourth enum, `lib/locationFlags.js` `FITTING`.
+    createCharacterFittingsRoute(fittingDeps),
 
     // The corporation twins: the same three bodies from the same two tables, with a gate as the
     // only difference. They also take `runtime`, unlike the character routes: the gate reads

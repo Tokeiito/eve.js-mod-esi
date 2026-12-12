@@ -807,6 +807,30 @@ values, so an overriding key is logged at boot. `/_mod/health` lives on the ESI 
 
 Launcher behaviour was read from the installed 1.0.77 build and its validators were run. A real Add ZIP, Adopt and hosted update were not.
 
+### D48: What `GET /characters/{character_id}/fittings/` reads, and which corporation route it does not serve
+
+**Choice.** The character route only, read-only, from the `savedFittings` table through the read-only handle (`lib/fittingStore.js`), with each item's `flag` named on a fourth `lib/locationFlags.js`
+surface, `FITTING`.
+
+- **No corporation route.** The pinned `2020-01-01` document publishes `GET` and `POST /characters/{character_id}/fittings` and `DELETE .../{fitting_id}`, and nothing under
+  `/corporations/{corporation_id}/fittings`. eve.js stores corporation, alliance and community fittings in the same table, but there is no CCP operation to replicate, and inventing one would be a
+  route no tool is written against. `test/fittingsContract.test.js` asserts the absence, so a re-pin that adds it fails there.
+- **Which rows.** The body lists what the client's fitting window lists. `charFittingMgr` answers the client with `getOwnerFittingsResponse`, which normalises every stored record and entry and drops
+  the ones it cannot (no own `fittingID`, no ship type, a blank name, no surviving entry; an entry with a non-positive type or flag id or a zero quantity). `lib/fittingStore.js` reproduces that, the
+  trim and the 50 and 500 character clips included, and sorts by ascending `fitting_id` as that function does. Upstream's reader is not called because it writes: `ensureStoreInitialized` rewrites the
+  whole table on its first call in a process and migrates legacy fittings out of the character records.
+- **`flag`.** Its own 43-value enum: the three bays (`Cargo`, `DroneBay`, `FighterBay`), eight each of low, medium, high and service slots, `RigSlot0` to `2`, `SubSystemSlot0` to `3`, and `Invalid`.
+  A flag it cannot name is a logged `500`, as for `location_flag` (`routes/assets.js`). eve.js's save path admits `RigSlot3` to `7` and `SubSystemSlot4` to `7`, so those are the reachable refusals.
+- **`Invalid` is never sent.** No eve.js flag produces it. It is probably CCP's spelling for a flag its own fitting service cannot name, which would make it the alternative to the `500` above, but that is
+  unobserved, and sending it would be inventing the mapping.
+- **Gate and limits from the document.** `x-cache-age` 300, the `fitting` rate-limit group (150 tokens per 15 minutes), no `page` parameter so no pagination, and the router's default
+  `SUBJECT.CALLER`: a token for another character is the application's `403`.
+
+**Rationale.** Nothing here was observed on live ESI: the wire facts are the document's and the row semantics are eve.js's own reader's, which is what the game shows the pilot. A fitting tool
+compares a body against the fits the pilot sees in game, so dropping exactly what the client drops is the fidelity that matters on a private server. One divergence follows from not writing: a fitting
+still held only in a character record's legacy `savedFittings` map is invisible until the game first touches its fitting store and migrates it, because reading the legacy map would mean guessing which
+ids the migration assigns.
+
 ## Open
 
 ### D10: Do we serve `images.evetech.net` equivalents?

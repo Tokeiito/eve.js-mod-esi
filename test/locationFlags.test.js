@@ -36,6 +36,7 @@ const {
   CHARACTER_BLUEPRINT,
   CORPORATION,
   CORPORATION_BLUEPRINT,
+  FITTING,
   NOT_ON_CHARACTER_BLUEPRINTS,
   FLAGS,
   SINGULAR_FLAGS,
@@ -331,6 +332,80 @@ test("a place a blueprint cannot be is refused on the blueprint surface only", (
   assert.equal(locationFlagFor(176, CHARACTER), "BoosterBay");
   assert.throws(() => locationFlagFor(176, CHARACTER_BLUEPRINT), UnknownLocationFlagError);
   assert.throws(() => locationFlagFor(181, CHARACTER_BLUEPRINT), /blueprints enum does not publish it/);
+});
+
+// The fitting surface
+
+/** `flag` on a saved fitting's items: its own enum, not `location_flag`. */
+const FITTING_ENUM = (() => {
+  const schema = resolveRef(
+    spec.paths["/characters/{character_id}/fittings"].get
+      .responses["200"].content["application/json"].schema,
+  );
+  return resolveRef(schema.items).properties.items.items.properties.flag.enum;
+})();
+
+/** Every name `locationFlagFor` will answer on a surface, over every id in the table. */
+function reachableOn(surface) {
+  const names = new Set();
+  for (const id of FLAGS.keys()) {
+    try {
+      names.add(locationFlagFor(id, surface));
+    } catch (err) {
+      if (!(err instanceof UnknownLocationFlagError)) throw err;
+    }
+  }
+  return names;
+}
+
+test("the fitting enum is exactly what the table can send on that surface, bar Invalid", () => {
+  // Reconstructed from the table and compared against the document, so the
+  // slot counts in lib/locationFlags.js are checked rather than merely
+  // plausible. `Invalid` is the one value CCP publishes that no eve.js flag
+  // produces (D48), so it is expected in the document and not in the table.
+  const published = new Set(FITTING_ENUM);
+  assert.ok(published.delete("Invalid"), "the document still publishes Invalid");
+
+  assert.deepEqual([...reachableOn(FITTING)].sort(), [...published].sort());
+});
+
+test("the fitting surface takes service slots, which the character assets enum does not", () => {
+  // The fitting enum is not a subset of either assets enum's character half:
+  // a structure fit has service slots. Resolved by id, not by surface column.
+  assert.equal(locationFlagFor(164, FITTING), "ServiceSlot0");
+  assert.throws(() => locationFlagFor(164, CHARACTER), UnknownLocationFlagError);
+});
+
+test("the fitting surface stops where CCP's enum stops", () => {
+  assert.equal(locationFlagFor(94, FITTING), "RigSlot2");
+  assert.throws(() => locationFlagFor(95, FITTING), /fitting enum does not publish it/);
+  assert.equal(locationFlagFor(128, FITTING), "SubSystemSlot3");
+  assert.throws(() => locationFlagFor(129, FITTING), /fitting enum does not publish it/);
+  assert.throws(() => locationFlagFor(4, FITTING), /fitting enum does not publish it/);
+  assert.throws(() => locationFlagFor(0, FITTING), /fitting enum does not publish it/);
+});
+
+test("every flag eve.js's save path admits that CCP publishes resolves on the fitting surface", () => {
+  // `_secondary/fitting/fittingStore.js` `validateFittingRecord`: the four
+  // `SHIP_FITTING_FLAG_RANGES` of `services/fitting/liveFittingState.js`, plus
+  // cargo, drone bay and fighter bay.
+  const admitted = [5, 87, 158];
+  for (const [first, last] of [[11, 34], [92, 99], [125, 132], [164, 171]]) {
+    for (let id = first; id <= last; id += 1) admitted.push(id);
+  }
+
+  const sent = new Set();
+  for (const id of admitted) {
+    try {
+      sent.add(locationFlagFor(id, FITTING));
+    } catch (err) {
+      if (!(err instanceof UnknownLocationFlagError)) throw err;
+    }
+  }
+  // Everything the enum publishes bar Invalid is reachable from what eve.js
+  // admits, and the only admitted ids refused are RigSlot3-7 and SubSystemSlot4-7.
+  assert.equal(sent.size, FITTING_ENUM.length - 1);
+  assert.equal(admitted.length - sent.size, 5 + 4);
 });
 
 // What this replica cannot produce, asserted as a divergence

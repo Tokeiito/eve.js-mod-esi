@@ -4,7 +4,7 @@ A mod for the eve.js private EVE Online server emulator that replicates CCP's ES
 
 ## Status and coverage
 
-The mod serves 36 of the 197 operations in CCP's `2020-01-01` ESI document, plus `GET /ping` and the SSO login endpoints. Responses are built to match CCP's observed behaviour: bodies, headers, status codes, error strings, caching, pagination and both rate limiters.
+The mod serves 37 of the 197 operations in CCP's `2020-01-01` ESI document, plus `GET /ping` and the SSO login endpoints. Responses are built to match CCP's observed behaviour: bodies, headers, status codes, error strings, caching, pagination and both rate limiters.
 
 Paths are written below without a prefix or trailing slash. Except where noted, each one also answers under `/latest/`, `/legacy/`, `/dev/` and `/v1/` to `/v6/`, with or without a trailing slash. All prefixes serve the `2020-01-01` surface.
 
@@ -34,6 +34,7 @@ Paths are written below without a prefix or trailing slash. Except where noted, 
 | Blueprints | `GET /corporations/{corporation_id}/blueprints` | `esi-corporations.read_blueprints.v1` | `Director` |
 | Industry | `GET /characters/{character_id}/industry/jobs` | `esi-industry.read_character_jobs.v1` | |
 | Industry | `GET /corporations/{corporation_id}/industry/jobs` | `esi-industry.read_corporation_jobs.v1` | `Factory_Manager` |
+| Fittings | `GET /characters/{character_id}/fittings` | `esi-fittings.read_fittings.v1` | |
 | Markets | `GET /characters/{character_id}/orders` | `esi-markets.read_character_orders.v1` | |
 | Markets | `GET /markets/structures/{structure_id}` | `esi-markets.structure_markets.v1` | |
 | Contacts | `GET /characters/{character_id}/contacts` | `esi-characters.read_contacts.v1` | |
@@ -46,6 +47,8 @@ Paths are written below without a prefix or trailing slash. Except where noted, 
 | UI | `POST /ui/autopilot/waypoint` | `esi-ui.write_waypoint.v1` | |
 
 `POST /ui/autopilot/waypoint` is the only endpoint that changes anything in the game.
+
+Saved fittings are read-only: the `POST` and `DELETE` fittings operations are not served. CCP's document has no corporation fittings operation, so none is served, although eve.js stores corporation and alliance fittings (D48).
 
 ### SSO
 
