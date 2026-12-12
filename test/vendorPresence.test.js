@@ -91,6 +91,17 @@ const GATED = [
       + "else in the suite can notice either, because the doubles supply the shape.",
   },
   {
+    file: "corporationAssetsContract.test.js",
+    count: 1,
+    gate: "vendorOnly",
+    needs: "vendor-tree",
+    what: "that eve.js still keeps a corporation's offices in corporationRuntime at "
+      + "corporations.<id>.offices, still parks a hangar's contents at locationID = officeID, "
+      + "and still calls the Office type 27 (D50). The fixture supplies all three, so a vendor "
+      + "drop that moved any of them would leave the corporation asset body without its "
+      + "office rows, or with rows nothing points at, and only this check would notice.",
+  },
+  {
     file: "entitiesContract.test.js",
     count: 2,
     gate: "vendorOnly",

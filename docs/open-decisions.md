@@ -851,6 +851,30 @@ list misleads; here the refusal misleads more, over a row ESI could never show. 
 D46's reasoning was the same in reverse. There a refusal shut four endpoints over a name CCP had written down, so the row was named. Here there is no name to write, because CCP's model has no such
 row, so the row is left out.
 
+### D50: Where a corporation hangar is, on `GET /corporations/{corporation_id}/assets/`
+
+**Choice.** The corporation body lists one Office row per office the corporation holds, built from eve.js's office records, so every hangar row's `location_id` resolves inside the body.
+
+- **The row.** `type_id` 27 (Office), `location_id` the station, `location_type` from the same classification as every row (`station` at an NPC station, `other` in an Upwell structure),
+  `is_singleton` true, `quantity` 1, no `is_blueprint_copy`. `location_flag` is `OfficeFolder` for a rented office and `Impounded` for one eve.js has marked `impounded`. Both are corporation enum
+  values; neither is in the character enum, and the character body never reads offices. The names live in `lib/locationFlags.js` `OFFICE_LOCATION_FLAGS`, not as `FLAGS` rows, because an office has no
+  `flagID` to look up.
+- **Which id.** `item_id` is the record's `officeID`. eve.js allocates three counters per office (`officeID`, `officeFolderID`, `itemID`), and a hangar's contents sit at `locationID = officeID`
+  (`services/inventory/itemCustody.js` `corporationOffice`), so `officeID` is the one that makes the tree resolve. The other two are never a location and appear nowhere in the body.
+- **What sits in it.** A hangar row's `location_type` is `item`, since its parent is now an item in the body. It used to be `other`, because an office id is in neither `stations`, `solarSystems` nor
+  `items`.
+- **Where it is read.** `corporationRuntime` at `/corporations`, through the read-only table handle (`lib/assetStore.js` `officesOf`). Not `corporationRuntimeState.getCorporationOffices`, which starts
+  from `ensureRuntimeInitialized`; its normaliser seeds a default office for a corporation with none persisted and allocates ids from the shared counters, a read that writes. A corporation absent from
+  the map, or with no `offices`, rents nothing and gets no office row.
+- **Order and collisions.** The body stays in ascending `item_id`, so office rows, being small counters, come first. An office id that is also an `items` row would put two rows under one `item_id`,
+  and is a logged `500` naming the office. eve.js allocates item ids above every character id, so this is a broken store and not a race.
+
+**Rationale.** A tool that wants to know where a corporation's blueprint is walks `location_id` up to a station. Before this, the walk stopped at a small integer nothing in the body named, so every
+corporation-held item read as "somewhere in a corporation office". Real ESI lists the office as an asset, so this is replicating CCP, not adding a convenience. The row's shape is CCP's Office item as eve.js
+itself describes it to the client (`services/corporation/corporationNotifications.js` builds the same type 27, `OfficeFolder` at the station, `Impounded` when given up). It was not captured off live ESI;
+the `Impounded` spelling for an office still held but impounded follows from the item moving to that flag in game, and is the one part a capture could still correct. `test/corporationAssetsContract.test.js`
+holds the shape, and a vendor-drift test there holds the three upstream facts it rests on: where offices are kept, that hangars sit at `officeID`, and the Office type id.
+
 ## Open
 
 ### D10: Do we serve `images.evetech.net` equivalents?

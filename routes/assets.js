@@ -40,6 +40,17 @@
  * absent where CCP would list them. `lib/locationFlags.js` states it and
  * `test/locationFlags.test.js` asserts it.
  *
+ * Offices are rows the corporation body adds (D50). eve.js keeps a
+ * corporation's offices out of `items`, in `corporationRuntime`, and parks a
+ * hangar's contents at `locationID = officeID`. CCP lists each office as an
+ * asset of its own (type 27, `OfficeFolder`, at the station), so a tool walks
+ * a hangar row to its office and the office to its station. Without the row
+ * the walk stops at an id nothing in the body names. The row carries
+ * `officeID` as its `item_id`, the one of eve.js's three per-office counters
+ * anything sits in, and what sits in it is `location_type` `item`, as an
+ * office is. An office id that is also an `items` row would put two rows
+ * under one `item_id`, and is a refusal.
+ *
  * A flag with no name is a refusal. `location_flag` is required and out of a
  * closed enum, so a row whose flag cannot be named cannot be built. It answers
  * a logged `500` naming the flag rather than dropping the row, as
@@ -60,6 +71,7 @@ const {
   corporationHangarDivision,
   CHARACTER,
   CORPORATION,
+  OFFICE_LOCATION_FLAGS,
 } = require("../lib/locationFlags");
 const { optional, projection } = require("../lib/serialize");
 const { CHARACTER_ID_PARAM } = require("./characters");
@@ -249,21 +261,72 @@ const projectAsset = projection(CHARACTER_ASSETS_OPERATION_ID, {
 });
 
 /**
+ * A corporation's offices, as asset rows, and their ids (D50).
+ *
+ * An office is a singleton Office item at its station: `OfficeFolder` while
+ * rented, `Impounded` once eve.js has impounded it. `location_type` comes from
+ * the same classification as every other row, so an office in an Upwell
+ * structure goes out as `other`, as its contents' structure would.
+ *
+ * `itemIds` is the whole `items` table's ids. An office id found there is a
+ * refusal: the body would carry two rows with one `item_id`, and a client keys
+ * on it.
+ */
+function buildOffices({ store, ownerId, operationId, itemIds }) {
+  const offices = store.officesOf(ownerId);
+
+  const rows = offices.map((office) => {
+    if (itemIds.has(office.officeID)) {
+      throw unreadable(
+        operationId,
+        ownerId,
+        `office ${office.officeID} shares its id with a row in the items table, so the body `
+          + "would carry two assets under one item_id",
+      );
+    }
+
+    return projectAsset({
+      isBlueprintCopy: false,
+      isSingleton: true,
+      itemId: office.officeID,
+      locationFlag: office.impounded ? OFFICE_LOCATION_FLAGS.IMPOUNDED : OFFICE_LOCATION_FLAGS.RENTED,
+      locationId: office.stationID,
+      locationType: store.locationTypeOf(office.stationID, { itemIds }),
+      quantity: 1,
+      typeId: store.OFFICE_TYPE_ID,
+    });
+  });
+
+  return { rows, ids: new Set(offices.map((office) => office.officeID)) };
+}
+
+/**
  * One owner's whole asset list, as the array `dispatchPaginated` slices.
  *
  * Shared by the character route and its corporation twin, which differ in the
  * gate and in which `location_flag` enum is legal. `surface` carries the
- * latter.
+ * latter, and also decides whether offices are read: only a corporation rents
+ * one.
  *
  * The `itemIds` set is built once and handed to every classification, because
  * the `item` branch of `location_type` is a membership test against the whole
- * inventory, and doing it per row would read the table once per asset.
+ * inventory, and doing it per row would read the table once per asset. On the
+ * corporation surface the office ids join it, since an office is an item a
+ * hangar row sits in.
+ *
+ * Ascending `item_id` throughout, offices included, so the order stays the
+ * one `lib/assetStore.js` `ownedItems` promises.
  */
 function buildAssets({ store, ownerId, surface, operationId, log = () => {} }) {
   const rows = store.ownedItems(ownerId);
   const itemIds = store.itemIds();
 
-  return rows.filter((row) =>
+  const offices = surface === CORPORATION
+    ? buildOffices({ store, ownerId, operationId, itemIds })
+    : { rows: [], ids: new Set() };
+  const locationIds = offices.ids.size === 0 ? itemIds : new Set([...itemIds, ...offices.ids]);
+
+  const assets = rows.filter((row) =>
     !leftOutOfCharacterBody({ row, surface, ownerId, operationId, noun: "item", log }),
   ).map((row) => {
     let locationFlag;
@@ -283,11 +346,14 @@ function buildAssets({ store, ownerId, surface, operationId, log = () => {} }) {
       itemId: row.itemID,
       locationFlag,
       locationId: row.locationID,
-      locationType: store.locationTypeOf(row.locationID, { itemIds }),
+      locationType: store.locationTypeOf(row.locationID, { itemIds: locationIds }),
       quantity: assetQuantity(operationId, ownerId, row),
       typeId: row.typeID,
     });
   });
+
+  if (offices.rows.length === 0) return assets;
+  return [...offices.rows, ...assets].sort((left, right) => left.item_id - right.item_id);
 }
 
 /** `GET /characters/{character_id}/assets/`. */
@@ -417,6 +483,7 @@ module.exports = Object.freeze({
   PRODUCER,
   assetQuantity,
   buildAssets,
+  buildOffices,
   buildCharacterAssets,
   callerCharacterId,
   createCharacterAssetsRoute,
